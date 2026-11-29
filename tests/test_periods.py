@@ -95,3 +95,33 @@ def test_fiscal_year_range_written_backwards_is_the_later_year_not_the_next_cent
     q = parse_period("FY 1999-00")  # the century really does turn over here
     assert q is not None
     assert q.end == date(2000, 3, 31)
+
+
+def test_a_header_is_parsed_once_however_often_it_is_asked_for(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The same header strings come back for every table and row of a filing; parse each once."""
+    from ipo_engine.extract import periods
+
+    periods.parse_period.cache_clear()
+    calls = {"n": 0}
+    real = periods._first_date
+
+    def counting(text: str):  # type: ignore[no-untyped-def]
+        calls["n"] += 1
+        return real(text)
+
+    monkeypatch.setattr(periods, "_first_date", counting)
+    for _ in range(40):
+        assert parse_period("For the year ended March 31, 2026") is not None
+        assert parse_period("not a date at all") is None
+    assert calls["n"] == 2, calls  # one per distinct header, not 80
+
+
+def test_the_cached_period_is_immutable_so_sharing_it_is_safe() -> None:
+    p = parse_period("As at March 31, 2024")
+    assert p is not None
+    with pytest.raises(Exception):  # noqa: B017 - pydantic's frozen-model error
+        p.months = 3  # type: ignore[misc]
+    again = parse_period("As at March 31, 2024")
+    assert again == p and again is p

@@ -10,6 +10,7 @@ from __future__ import annotations
 import calendar
 import re
 from datetime import date
+from functools import lru_cache
 
 from pydantic import BaseModel, ConfigDict
 
@@ -99,8 +100,13 @@ def _first_date(text: str) -> tuple[int, date, bool] | None:
     return min(found, key=lambda f: f[0]) if found else None
 
 
+@lru_cache(maxsize=8192)
 def parse_period(header: str) -> Period | None:
-    """Parse a column header into a Period, or None if it carries no date."""
+    """Parse a column header into a Period, or None if it carries no date.
+
+    Remembered: it is a pure function of the text and a `Period` is frozen, and the same few
+    hundred header strings are parsed again for every table and row of a filing.
+    """
     hit = _first_date(header)
     if hit is None:
         return None

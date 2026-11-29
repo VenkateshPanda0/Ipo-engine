@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 from types import TracebackType
 
@@ -25,10 +26,17 @@ def _squash(s: str) -> str:
     return re.sub(r"\s+", "", s)
 
 
+@lru_cache(maxsize=256)
+def _squash_page(page_text: str) -> str:
+    """`_squash` of a whole page, remembered: a filing is checked a few thousand times against a few
+    hundred pages, and squashing the same page text again for every check was a tenth of the run."""
+    return _squash(page_text)
+
+
 def number_on_page(raw: str, page_text: str) -> bool:
     """Is `raw` (as printed) in `page_text`, ignoring whitespace the extractor may have split?"""
     needle = _squash(raw)
-    return bool(needle) and needle in _squash(page_text)
+    return bool(needle) and needle in _squash_page(page_text)
 
 
 @dataclass(frozen=True)

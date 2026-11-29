@@ -3,6 +3,17 @@
 Latest first. Every number below was printed by `ipo parse`, `ipo analyze` or `ipo eval` on the nine
 filings in `data/sources.toml`; nothing is estimated.
 
+## 2026-11-29 (analyze, second pass)
+
+Computed today on one development machine (slower than yesterday: the same code that took a median of 19.2 s
+yesterday took 26.9 s today, so only the pairs below are comparable), `ipo analyze` over the 40 parsed filings,
+hash seed fixed, four alternating before/after pairs: before 26.7, 26.2, 27.2, 29.1 s (median 26.9), after 24.1,
+23.4, 25.2, 25.8 s (median 24.7), 8% less, every pair faster. All 41 output files byte-identical in all eight runs.
+`ipo eval` unchanged at 521/525 values and 449/521 citations; analysis version 33; ruleset 2.0.0. Tests collected
+1230 to 1234 (4 new, 3 of them failing without the change); gate green. Two remembered computations: a page's
+squashed text in the citation re-read, and `parse_period`. Still the largest in yesterday's profile: pypdfium2 page
+loading for the citation re-read (3.9 s), `_header_by_cell` (its own dictionary of 399 entries per call).
+
 ## 2026-11-28 (faster analyze, reproducible output)
 
 Computed today on one development machine, `ipo analyze` over the 40 parsed filings, three runs each: before

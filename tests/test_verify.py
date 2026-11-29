@@ -519,3 +519,44 @@ def test_standalone_columns_count_when_nothing_else_reports_the_figure() -> None
     (c,) = build_consensus(values, n_pages=300)
     assert c.chosen.raw == "1,120.75" and c.supporters == 3
     assert _kept(c)
+
+
+def test_a_page_is_squashed_once_however_often_it_is_checked(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """A filing is checked thousands of times against a few hundred pages: each page's text must be
+    squashed once, not once per check (it was a tenth of `ipo analyze`)."""
+    import re
+
+    from ipo_engine.verify import cited
+
+    cited._squash_page.cache_clear()
+    big_calls = {"n": 0}
+    real_sub = re.sub
+
+    def counting_sub(pattern, repl, string, *a, **k):  # type: ignore[no-untyped-def]
+        if len(string) > 1000:  # only page-sized text
+            big_calls["n"] += 1
+        return real_sub(pattern, repl, string, *a, **k)
+
+    monkeypatch.setattr(re, "sub", counting_sub)  # the one `re` module cited.py uses
+    page = "Revenue from operations 1,23,456.78 and other income 9,876.54 " * 40
+    for _ in range(50):
+        assert number_on_page("1,23,456.78", page)
+        assert not number_on_page("7,777.00", page)
+    assert big_calls["n"] == 1, big_calls
+
+
+def test_the_page_cache_changes_no_answer() -> None:
+    """Same answers as the plain squash comparison, for splits, misses and unicode spaces."""
+    from ipo_engine.verify.cited import _squash, number_on_page
+
+    pages = [
+        "Total income 1,2 34.50 crore",
+        "Total income 1,234.50",
+        "no figures here",
+        "",
+        "1,234.50",
+    ]
+    for page in pages:
+        for raw in ("1,234.50", "1, 234.50", "9,999", "", "income"):
+            expected = bool(_squash(raw)) and _squash(raw) in _squash(page)
+            assert number_on_page(raw, page) is expected, (raw, page)
