@@ -141,3 +141,34 @@ def test_a_summed_repayment_fact_is_verified_part_by_part_and_a_bad_part_fails(
     report = analyze_document(parse_pdf(path), path, platform="mainboard")
     debt = next(f for f in report.issue_facts if f.key.value == "objects.debt_repayment_amount")
     assert debt.value == 500_000_000 and debt.verified, debt.failures
+
+
+def test_analysing_a_filing_opens_its_pdf_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The citation re-read and the related-party check share one reader and one page cache.
+
+    Each used to open the file itself (about 0.1 s per filing on a real one, and the pages one had
+    loaded were loaded again by the other).
+    """
+    import pypdfium2 as pdfium
+
+    from ipo_engine.analyze import analyze_document
+    from ipo_engine.parse.pdf import parse_pdf
+
+    path = tmp_path / "demo.pdf"
+    path.write_bytes(build_pdf([_statement_page()]))
+    doc = parse_pdf(path, doc_id="demo")
+
+    opened: list[str] = []
+    real = pdfium.PdfDocument
+
+    class Counting(real):  # type: ignore[misc, valid-type]
+        def __init__(self, *a, **k):  # type: ignore[no-untyped-def]
+            opened.append(str(a[0]))
+            super().__init__(*a, **k)
+
+    monkeypatch.setattr(pdfium, "PdfDocument", Counting)  # the one module cited.py calls
+    report = analyze_document(doc, path, platform="mainboard")
+    assert len(opened) == 1, opened
+    assert report.summary.values_verified > 0  # and the work itself still happened

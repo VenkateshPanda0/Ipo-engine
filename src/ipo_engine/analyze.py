@@ -201,21 +201,33 @@ def analyze_document(
     Only facts that pass the PDF re-check reach the consensus and the rules, so a flag can never
     rest on a number that is not on the page it cites.
     """
+    # One open of the PDF, and one page cache, for the citation re-read and the related-party check
+    # (each used to open the file and load its pages on its own: about 0.1 s per filing to open).
+    with PdfiumPageText(pdf_path) as page_text:
+        return _analyze(doc, page_text, platform=platform, as_of=as_of)
+
+
+def _analyze(
+    doc: ParsedDocument,
+    page_text: PdfiumPageText,
+    *,
+    platform: str | None,
+    as_of: date | None,
+) -> AnalysisReport:
     values = extract_financials(doc)
     issue = extract_issue_facts(doc)
-    with PdfiumPageText(pdf_path) as page_text:
-        verified: list[VerifiedNumber] = []
-        for v in values:
-            res = check_cited_number(v, page_text)
-            verified.append(VerifiedNumber(**v.model_dump(), verified=res.ok, failures=res.reasons))
-        verified_issue: list[VerifiedIssueFact] = []
-        for f in issue:
-            reasons: list[str] = []
-            for part in f.parts or [f.raw]:  # a sum is verified part by part
-                reasons += check_evidence(part, f.span, f.pdf_page, page_text).reasons
-            verified_issue.append(
-                VerifiedIssueFact(**f.model_dump(), verified=not reasons, failures=reasons)
-            )
+    verified: list[VerifiedNumber] = []
+    for v in values:
+        res = check_cited_number(v, page_text)
+        verified.append(VerifiedNumber(**v.model_dump(), verified=res.ok, failures=res.reasons))
+    verified_issue: list[VerifiedIssueFact] = []
+    for f in issue:
+        reasons: list[str] = []
+        for part in f.parts or [f.raw]:  # a sum is verified part by part
+            reasons += check_evidence(part, f.span, f.pdf_page, page_text).reasons
+        verified_issue.append(
+            VerifiedIssueFact(**f.model_dump(), verified=not reasons, failures=reasons)
+        )
     good_values = [v for v, vv in zip(values, verified, strict=True) if vv.verified]
     footing = run_footing(good_values)
     unambiguous, ambiguous_dropped = drop_ambiguous(good_values)
@@ -242,8 +254,7 @@ def analyze_document(
         for k, f in facts.items()
         if k.startswith("financials.revenue_from_operations.FY")
     }
-    with PdfiumPageText(pdf_path) as page_source:
-        rp = related_party.check(doc, section_map, revenue, page_source)
+    rp = related_party.check(doc, section_map, revenue, page_text)
     lit = litigation.check(doc, section_map)
     flags: list[Flag] = []
     rule_audit: list[RuleAudit] = []

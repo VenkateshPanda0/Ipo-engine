@@ -2,7 +2,7 @@
 
 The one place to see what is done and what to do next. Phases, gates and owner needs are in
 `plan.md`; the numbers behind each state are in `status.md`; the reasons are in `decisions.md`.
-Updated 2026-11-29.
+Updated 2026-11-30.
 
 ## Done
 
@@ -72,8 +72,10 @@ Pick the first unchecked item. Each ships only when its gate (in `plan.md`) is m
 
 ## Known loose ends
 
-- 2026-11-29: `ipo analyze` over the 40 filings: median 24.7 s on today's (slower) machine, 8% below the same
-  code before the two caches (26.9 s). Left from the profile: pypdfium2 page loading for the citation re-read, and
+- 2026-11-30: `ipo analyze` over the 40 filings: median 17.80 s (18.24 s before the shared PDF reader). Next slice: loading
+  the cited pages is 6.77 s of a 17.6 s run (38%, 1,811 page loads at 3.7 ms) and each filing is independent of the
+  others, so run filings in parallel processes the way `ipo parse` does (`--workers`, default `default_workers()`);
+  outputs must stay byte-identical and printed in the same order, which a test can pin. After that
   `_header_by_cell` in `extract/financials.py`, which builds a 399-entry dictionary per call (about 16,000 calls).
   Every set or unordered mapping whose order reaches a written file should be sorted (D-070); only the roles in
   `extract/issue.py` have been checked.

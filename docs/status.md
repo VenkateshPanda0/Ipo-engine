@@ -3,6 +3,16 @@
 Latest first. Every number below was printed by `ipo parse`, `ipo analyze` or `ipo eval` on the nine
 filings in `data/sources.toml`; nothing is estimated.
 
+## 2026-11-30 (one open of the PDF per analysis)
+
+Computed today on one development machine (faster than yesterday: the same code that took a median of 24.7 s then
+takes 18.2 s now, so only the pairs below are comparable), `ipo analyze` over the 40 parsed filings, hash seed
+fixed, four alternating before/after pairs: before 18.3, 18.2, 18.2, 18.3 s (median 18.24), after 17.8, 17.9, 17.8,
+17.8 s (median 17.80), 2.4% less, every pair faster. All 41 output files byte-identical in all eight runs. `ipo eval`
+unchanged at 521/525 values and 449/521 citations; analysis version 33; ruleset 2.0.0. Tests collected 1234 to
+1235; gate green. Measured with a timer around the reader on a warm run: 40 opens 0.27 s, 1,811 page loads 6.77 s
+(3.7 ms each) of a 17.6 s run, 38%.
+
 ## 2026-11-29 (analyze, second pass)
 
 Computed today on one development machine (slower than yesterday: the same code that took a median of 19.2 s
