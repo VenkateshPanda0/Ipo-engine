@@ -3,6 +3,16 @@
 Latest first. Every number below was printed by `ipo parse`, `ipo analyze` or `ipo eval` on the nine
 filings in `data/sources.toml`; nothing is estimated.
 
+## 2026-12-01 (analyze in parallel)
+
+Computed today on one 4-CPU development machine, `ipo analyze` over the 40 parsed filings, hash seed fixed, three
+alternating before/after pairs: before 17.7, 17.1, 17.4 s (median 17.43), after 4.9, 4.7, 4.8 s (median 4.78), 3.6
+times faster (`--workers`, default 4; `--workers 1` is the serial path). All 41 output files and the printed table
+byte-identical to the serial run in all six runs. Largest single process 134 MB at peak (181 MB serial).
+`ipo eval` unchanged at 521/525 values and 449/521 citations; analysis version 33; ruleset 2.0.0. Tests collected
+1235 to 1237 (2 new, both failing without the change); gate green. The speed-up needs spare CPUs: on one CPU it
+runs the filings one after the other as before.
+
 ## 2026-11-30 (one open of the PDF per analysis)
 
 Computed today on one development machine (faster than yesterday: the same code that took a median of 24.7 s then

@@ -172,3 +172,75 @@ def test_analysing_a_filing_opens_its_pdf_once(
     report = analyze_document(doc, path, platform="mainboard")
     assert len(opened) == 1, opened
     assert report.summary.values_verified > 0  # and the work itself still happened
+
+
+def _three_filings(root: Path) -> None:
+    for i in range(3):
+        page = _statement_page()
+        page.text(72, 300, f"Filing number {i}", 10)  # so each document differs
+        _register(root, f"demo{i}", build_pdf([page]))
+    assert main(["--data-dir", str(root), "parse"]) == 0
+
+
+def test_analysing_filings_in_parallel_gives_exactly_the_serial_result(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Filings do not depend on each other: the files and the table are the same either way."""
+    serial, parallel = tmp_path / "serial", tmp_path / "parallel"
+    serial.mkdir()
+    parallel.mkdir()
+    _three_filings(serial)
+    _three_filings(parallel)
+    capsys.readouterr()
+    assert main(["--data-dir", str(serial), "analyze", "--workers", "1"]) == 0
+    table_serial = capsys.readouterr().out
+    assert main(["--data-dir", str(parallel), "analyze", "--workers", "3"]) == 0
+    table_parallel = capsys.readouterr().out
+    assert table_serial == table_parallel
+    names = sorted(p.name for p in (serial / "extracted").iterdir())
+    assert names == sorted(p.name for p in (parallel / "extracted").iterdir())
+    assert len(names) == 4  # three reports and the summary
+    for name in names:
+        assert (serial / "extracted" / name).read_bytes() == (
+            parallel / "extracted" / name
+        ).read_bytes(), name
+    assert (
+        table_serial.index("| demo0 |")
+        < table_serial.index("| demo1 |")
+        < table_serial.index("| demo2 |")
+    )  # the order of the manifest
+
+
+_PID_LOG: dict[str, object] = {}
+
+
+def _recording_entry(task):  # type: ignore[no-untyped-def]
+    """Module level so a pool can pickle it by name; forked workers inherit _PID_LOG."""
+    import os
+
+    with Path(str(_PID_LOG["path"])).open("a") as f:
+        f.write(f"{os.getpid()}\n")
+    return _PID_LOG["real"](task)  # type: ignore[operator]
+
+
+def test_the_workers_option_really_uses_separate_processes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import multiprocessing
+    import os
+
+    from ipo_engine import cli
+
+    if multiprocessing.get_start_method() != "fork":
+        pytest.skip("the recording wrapper is inherited by workers only when they are forked")
+    _three_filings(tmp_path)
+    capsys.readouterr()
+    log = tmp_path / "pids.txt"
+    _PID_LOG.update(path=str(log), real=cli._analyze_entry)
+    monkeypatch.setattr(cli, "_analyze_entry", _recording_entry)
+    assert main(["--data-dir", str(tmp_path), "analyze", "--workers", "3"]) == 0
+    pids = set(log.read_text().split())
+    assert len(pids) >= 2 and str(os.getpid()) not in pids, pids  # not run in this process
+    log.unlink()
+    assert main(["--data-dir", str(tmp_path), "analyze", "--workers", "1"]) == 0
+    assert set(log.read_text().split()) == {str(os.getpid())}  # one: here, one after the other

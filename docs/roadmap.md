@@ -2,7 +2,7 @@
 
 The one place to see what is done and what to do next. Phases, gates and owner needs are in
 `plan.md`; the numbers behind each state are in `status.md`; the reasons are in `decisions.md`.
-Updated 2026-11-30.
+Updated 2026-12-01.
 
 ## Done
 
@@ -72,13 +72,11 @@ Pick the first unchecked item. Each ships only when its gate (in `plan.md`) is m
 
 ## Known loose ends
 
-- 2026-11-30: `ipo analyze` over the 40 filings: median 17.80 s (18.24 s before the shared PDF reader). Next slice: loading
-  the cited pages is 6.77 s of a 17.6 s run (38%, 1,811 page loads at 3.7 ms) and each filing is independent of the
-  others, so run filings in parallel processes the way `ipo parse` does (`--workers`, default `default_workers()`);
-  outputs must stay byte-identical and printed in the same order, which a test can pin. After that
-  `_header_by_cell` in `extract/financials.py`, which builds a 399-entry dictionary per call (about 16,000 calls).
-  Every set or unordered mapping whose order reaches a written file should be sorted (D-070); only the roles in
-  `extract/issue.py` have been checked.
+- 2026-12-01: `ipo analyze` over the 40 filings: median 4.78 s with 4 workers (17.43 s serial). Serial work left
+  per filing: page loading for the citation re-read (3.7 ms a page) and `_header_by_cell` in `extract/financials.py`,
+  which builds a 399-entry dictionary per call (about 16,000 calls); both only matter now for a single large filing.
+  `ipo run` analyses one filing, so it does not gain from `--workers`. Every set or unordered mapping whose order
+  reaches a written file should be sorted (D-070); only the roles in `extract/issue.py` have been checked.
 - Resolved 2026-11-24: the container images were first written without a container engine; the `docker`
   workflow now builds both on every push, starts each and answers its health check, and scans it with
   Trivy (its first run found 10 HIGH findings in the Node base image's own npm, fixed by removing npm

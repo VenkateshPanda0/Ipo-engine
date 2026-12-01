@@ -6,6 +6,8 @@ import argparse
 import json
 import re
 import sys
+from collections.abc import Iterator
+from concurrent.futures import ProcessPoolExecutor
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -132,6 +134,21 @@ def _cmd_parse(args: argparse.Namespace) -> int:
     return 1 if failures else 0
 
 
+_AnalyzeTask = tuple[str, str, str | None, date | None]
+
+
+def _analyze_entry(task: _AnalyzeTask) -> tuple[str, Summary]:
+    """Analyse one parsed filing: (the report as JSON, its summary).
+
+    Top level so that it can run in a worker process. Filings do not depend on each other, so the
+    result is the same wherever and in whatever order they run; the caller writes them in order.
+    """
+    parsed_path, pdf_path, platform, as_of = task
+    doc = ParsedDocument.model_validate_json(Path(parsed_path).read_text(encoding="utf-8"))
+    report = analyze_document(doc, Path(pdf_path), platform=platform, as_of=as_of)
+    return report.model_dump_json(indent=1), report.summary
+
+
 def _cmd_analyze(args: argparse.Namespace) -> int:
     data_dir = Path(args.data_dir)
     manifest = Manifest(data_dir / "manifest.jsonl")
@@ -140,30 +157,47 @@ def _cmd_analyze(args: argparse.Namespace) -> int:
         entries = [e for e in entries if e.doc_id in args.doc_id]
     out_dir = data_dir / "extracted"
     out_dir.mkdir(parents=True, exist_ok=True)
-    rows: list[Summary] = []
     failures = 0
+    ready: list[tuple[ManifestEntry, _AnalyzeTask]] = []
     for e in entries:
         parsed = data_dir / "parsed" / f"{e.doc_id}.json"
         if not parsed.exists():
             print(f"FAIL  {e.doc_id}: run `ipo parse` first", file=sys.stderr)
             failures += 1
             continue
-        doc = ParsedDocument.model_validate_json(parsed.read_text(encoding="utf-8"))
-        report = analyze_document(
-            doc,
-            data_dir / e.local_path,
-            platform=e.platform.value if e.platform else None,
-            as_of=e.filing_date,
+        task = (
+            str(parsed),
+            str(data_dir / e.local_path),
+            e.platform.value if e.platform else None,
+            e.filing_date,
         )
-        (out_dir / f"{e.doc_id}.financials.json").write_text(
-            report.model_dump_json(indent=1), encoding="utf-8"
-        )
-        rows.append(report.summary)
+        ready.append((e, task))
+    workers = max(1, min(getattr(args, "workers", 1), len(ready)))
+    rows: list[Summary] = []
+    tasks = [t for _, t in ready]
+    if workers == 1:
+        results = map(_analyze_entry, tasks)
+        _write_analyses(ready, results, out_dir, rows)
+    else:
+        with ProcessPoolExecutor(max_workers=workers) as pool:
+            _write_analyses(ready, pool.map(_analyze_entry, tasks), out_dir, rows)
     if rows:
         table = summary_markdown(rows)
         (out_dir / "summary.md").write_text(table + "\n", encoding="utf-8")
         print(table)
     return 1 if failures else 0
+
+
+def _write_analyses(
+    ready: list[tuple[ManifestEntry, _AnalyzeTask]],
+    results: Iterator[tuple[str, Summary]],
+    out_dir: Path,
+    rows: list[Summary],
+) -> None:
+    """Write each filing's report as its result arrives, in the order of the manifest."""
+    for (e, _), (text, summary) in zip(ready, results, strict=False):
+        (out_dir / f"{e.doc_id}.financials.json").write_text(text, encoding="utf-8")
+        rows.append(summary)
 
 
 class StaleOutput(RuntimeError):
@@ -597,6 +631,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     ana = sub.add_parser("analyze", help="extract financial values and run verification checks")
     ana.add_argument("--doc-id", action="append", help="limit to this doc_id (repeatable)")
+    ana.add_argument(
+        "--workers",
+        type=int,
+        default=default_workers(),
+        help="filings analysed at the same time, in separate processes (1: one after the other)",
+    )
     ana.set_defaults(func=_cmd_analyze)
 
     rep = sub.add_parser("report", help="write one HTML page per analysed filing")
