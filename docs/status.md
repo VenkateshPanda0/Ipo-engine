@@ -3,6 +3,15 @@
 Latest first. Every number below was printed by `ipo parse`, `ipo analyze` or `ipo eval` on the nine
 filings in `data/sources.toml`; nothing is estimated.
 
+## 2026-12-02 (one bad filing no longer stops `ipo analyze`)
+
+Computed today on the 40 filings with the fifth filing's parsed file truncated: before, 4 of 40 analysed, no
+`summary.md`, a traceback, exit status 1; after, in both `--workers 1` and `--workers 4`, 39 of 40 analysed,
+`summary.md` written, one `FAIL` line, exit status 1, and the 39 reports byte-identical to a clean run.
+`ipo eval` unchanged at 521/525 values and 449/521 citations; analysis version 33; ruleset 2.0.0. Tests collected
+1237 to 1239 (2 new, both failing without the change); gate green. A worker process killed by the system still
+ends the whole run (`BrokenProcessPool`): not handled yet.
+
 ## 2026-12-01 (analyze in parallel)
 
 Computed today on one 4-CPU development machine, `ipo analyze` over the 40 parsed filings, hash seed fixed, three

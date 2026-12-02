@@ -244,3 +244,23 @@ def test_the_workers_option_really_uses_separate_processes(
     log.unlink()
     assert main(["--data-dir", str(tmp_path), "analyze", "--workers", "1"]) == 0
     assert set(log.read_text().split()) == {str(os.getpid())}  # one: here, one after the other
+
+
+@pytest.mark.parametrize("workers", ["1", "2"])
+def test_one_filing_that_cannot_be_analysed_does_not_stop_the_others(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], workers: str
+) -> None:
+    """A damaged parsed file is reported and the other filings are still analysed and listed."""
+    _three_filings(tmp_path)
+    (tmp_path / "parsed" / "demo1.json").write_text('{"doc_id": "demo1", "pages": [')
+    capsys.readouterr()
+    rc = main(["--data-dir", str(tmp_path), "analyze", "--workers", workers])
+    captured = capsys.readouterr()
+    assert rc == 1  # a failure is still a failure
+    assert "FAIL  demo1:" in captured.err and "ValidationError" in captured.err
+    assert "Traceback" not in captured.err  # one clear line, not a crash
+    written = sorted(p.name for p in (tmp_path / "extracted").glob("*.financials.json"))
+    assert written == ["demo0.financials.json", "demo2.financials.json"]
+    assert "| demo0 |" in captured.out and "| demo2 |" in captured.out
+    assert "| demo1 |" not in captured.out
+    assert (tmp_path / "extracted" / "summary.md").exists()

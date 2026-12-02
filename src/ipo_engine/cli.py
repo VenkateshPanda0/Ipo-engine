@@ -137,16 +137,22 @@ def _cmd_parse(args: argparse.Namespace) -> int:
 _AnalyzeTask = tuple[str, str, str | None, date | None]
 
 
-def _analyze_entry(task: _AnalyzeTask) -> tuple[str, Summary]:
-    """Analyse one parsed filing: (the report as JSON, its summary).
+def _analyze_entry(task: _AnalyzeTask) -> tuple[str | None, Summary | None, str | None]:
+    """Analyse one parsed filing: (the report as JSON, its summary, None) or (None, None, why not).
 
     Top level so that it can run in a worker process. Filings do not depend on each other, so the
     result is the same wherever and in whatever order they run; the caller writes them in order.
+    One filing that cannot be analysed (a damaged parsed file, an unreadable PDF) is reported and
+    the others carry on, the way one bad page does not lose a document.
     """
     parsed_path, pdf_path, platform, as_of = task
-    doc = ParsedDocument.model_validate_json(Path(parsed_path).read_text(encoding="utf-8"))
-    report = analyze_document(doc, Path(pdf_path), platform=platform, as_of=as_of)
-    return report.model_dump_json(indent=1), report.summary
+    try:
+        doc = ParsedDocument.model_validate_json(Path(parsed_path).read_text(encoding="utf-8"))
+        report = analyze_document(doc, Path(pdf_path), platform=platform, as_of=as_of)
+    except Exception as exc:
+        reason = str(exc).strip().splitlines()[0] if str(exc).strip() else ""
+        return None, None, f"{type(exc).__name__}: {reason}"[:300]
+    return report.model_dump_json(indent=1), report.summary, None
 
 
 def _cmd_analyze(args: argparse.Namespace) -> int:
@@ -176,11 +182,10 @@ def _cmd_analyze(args: argparse.Namespace) -> int:
     rows: list[Summary] = []
     tasks = [t for _, t in ready]
     if workers == 1:
-        results = map(_analyze_entry, tasks)
-        _write_analyses(ready, results, out_dir, rows)
+        failures += _write_analyses(ready, map(_analyze_entry, tasks), out_dir, rows)
     else:
         with ProcessPoolExecutor(max_workers=workers) as pool:
-            _write_analyses(ready, pool.map(_analyze_entry, tasks), out_dir, rows)
+            failures += _write_analyses(ready, pool.map(_analyze_entry, tasks), out_dir, rows)
     if rows:
         table = summary_markdown(rows)
         (out_dir / "summary.md").write_text(table + "\n", encoding="utf-8")
@@ -190,14 +195,23 @@ def _cmd_analyze(args: argparse.Namespace) -> int:
 
 def _write_analyses(
     ready: list[tuple[ManifestEntry, _AnalyzeTask]],
-    results: Iterator[tuple[str, Summary]],
+    results: Iterator[tuple[str | None, Summary | None, str | None]],
     out_dir: Path,
     rows: list[Summary],
-) -> None:
-    """Write each filing's report as its result arrives, in the order of the manifest."""
-    for (e, _), (text, summary) in zip(ready, results, strict=False):
+) -> int:
+    """Write each filing's report as its result arrives, in the order of the manifest.
+
+    Returns how many filings could not be analysed (each is reported on stderr).
+    """
+    failed = 0
+    for (e, _), (text, summary, error) in zip(ready, results, strict=False):
+        if text is None or summary is None:
+            print(f"FAIL  {e.doc_id}: {error}", file=sys.stderr)
+            failed += 1
+            continue
         (out_dir / f"{e.doc_id}.financials.json").write_text(text, encoding="utf-8")
         rows.append(summary)
+    return failed
 
 
 class StaleOutput(RuntimeError):
