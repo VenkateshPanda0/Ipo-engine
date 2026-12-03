@@ -8,6 +8,7 @@ import re
 import sys
 from collections.abc import Iterator
 from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -182,10 +183,24 @@ def _cmd_analyze(args: argparse.Namespace) -> int:
     rows: list[Summary] = []
     tasks = [t for _, t in ready]
     if workers == 1:
-        failures += _write_analyses(ready, map(_analyze_entry, tasks), out_dir, rows)
+        done, failed = _write_analyses(ready, map(_analyze_entry, tasks), out_dir, rows)
+        failures += failed
     else:
         with ProcessPoolExecutor(max_workers=workers) as pool:
-            failures += _write_analyses(ready, pool.map(_analyze_entry, tasks), out_dir, rows)
+            done, failed = _write_analyses(ready, pool.map(_analyze_entry, tasks), out_dir, rows)
+        failures += failed
+    if done < len(ready):
+        # A worker was killed from outside (out of memory, say) and the pool cannot go on. What
+        # was written stays; each filing left is tried again in a process of its own, so only a
+        # filing that really kills its process is lost.
+        print(
+            f"note: a worker process died; analysing the {len(ready) - done} remaining "
+            "filings one at a time",
+            file=sys.stderr,
+        )
+        rest = ready[done:]
+        again = (_analyze_isolated(t) for _, t in rest)
+        failures += _write_analyses(rest, again, out_dir, rows)[1]
     if rows:
         table = summary_markdown(rows)
         (out_dir / "summary.md").write_text(table + "\n", encoding="utf-8")
@@ -193,25 +208,49 @@ def _cmd_analyze(args: argparse.Namespace) -> int:
     return 1 if failures else 0
 
 
+def _analyze_isolated(task: _AnalyzeTask) -> tuple[str | None, Summary | None, str | None]:
+    """`_analyze_entry` in a process of its own, so that if the system kills it only this fails."""
+    with ProcessPoolExecutor(max_workers=1) as pool:
+        try:
+            return pool.submit(_analyze_entry, task).result()
+        except BrokenProcessPool:
+            return None, None, "the worker process died (killed by the system, out of memory?)"
+
+
 def _write_analyses(
     ready: list[tuple[ManifestEntry, _AnalyzeTask]],
     results: Iterator[tuple[str | None, Summary | None, str | None]],
     out_dir: Path,
     rows: list[Summary],
-) -> int:
+) -> tuple[int, int]:
     """Write each filing's report as its result arrives, in the order of the manifest.
 
-    Returns how many filings could not be analysed (each is reported on stderr).
+    Returns (how many filings were handled, how many of those could not be analysed: each is
+    reported on stderr). Fewer handled than `ready` means the pool broke before the rest.
     """
-    failed = 0
-    for (e, _), (text, summary, error) in zip(ready, results, strict=False):
+    failed = handled = 0
+    for (e, _), result in zip(ready, _until_broken(results), strict=False):
+        if result is None:
+            break
+        text, summary, error = result
+        handled += 1
         if text is None or summary is None:
             print(f"FAIL  {e.doc_id}: {error}", file=sys.stderr)
             failed += 1
             continue
         (out_dir / f"{e.doc_id}.financials.json").write_text(text, encoding="utf-8")
         rows.append(summary)
-    return failed
+    return handled, failed
+
+
+def _until_broken(
+    results: Iterator[tuple[str | None, Summary | None, str | None]],
+) -> Iterator[tuple[str | None, Summary | None, str | None] | None]:
+    """The results, then one None if the pool broke (a worker was killed) instead of raising."""
+    try:
+        yield from results
+    except BrokenProcessPool:
+        yield None
 
 
 class StaleOutput(RuntimeError):

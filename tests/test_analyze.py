@@ -264,3 +264,44 @@ def test_one_filing_that_cannot_be_analysed_does_not_stop_the_others(
     assert "| demo0 |" in captured.out and "| demo2 |" in captured.out
     assert "| demo1 |" not in captured.out
     assert (tmp_path / "extracted" / "summary.md").exists()
+
+
+_KILL: dict[str, object] = {}
+
+
+def _killing_entry(task):  # type: ignore[no-untyped-def]
+    """Like the system killing a worker (out of memory): no exception, the process just goes.
+
+    Module level so a pool can pickle it by name; forked workers inherit _KILL. The test process
+    itself is never killed.
+    """
+    import os
+
+    if str(_KILL["victim"]) in task[0] and os.getpid() != _KILL["parent"]:
+        os._exit(137)
+    return _KILL["real"](task)  # type: ignore[operator]
+
+
+def test_a_worker_killed_from_outside_loses_only_its_own_filing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import multiprocessing
+    import os
+
+    from ipo_engine import cli
+
+    if multiprocessing.get_start_method() != "fork":
+        pytest.skip("the killing wrapper is inherited by workers only when they are forked")
+    _three_filings(tmp_path)
+    capsys.readouterr()
+    _KILL.update(victim="demo1", parent=os.getpid(), real=cli._analyze_entry)
+    monkeypatch.setattr(cli, "_analyze_entry", _killing_entry)
+    rc = main(["--data-dir", str(tmp_path), "analyze", "--workers", "2"])
+    captured = capsys.readouterr()
+    assert rc == 1
+    assert "FAIL  demo1: the worker process died" in captured.err
+    assert "Traceback" not in captured.err and "BrokenProcessPool" not in captured.err
+    written = sorted(p.name for p in (tmp_path / "extracted").glob("*.financials.json"))
+    assert written == ["demo0.financials.json", "demo2.financials.json"]
+    assert captured.out.index("| demo0 |") < captured.out.index("| demo2 |")  # manifest order
+    assert "| demo1 |" not in captured.out

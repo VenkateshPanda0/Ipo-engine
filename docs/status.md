@@ -3,6 +3,15 @@
 Latest first. Every number below was printed by `ipo parse`, `ipo analyze` or `ipo eval` on the nine
 filings in `data/sources.toml`; nothing is estimated.
 
+## 2026-12-03 (a killed worker no longer ends `ipo analyze`)
+
+Computed today on the 40 filings with the worker analysing the fifth filing killed (`os._exit(137)`), `--workers 4`:
+before, 0 of 40 analysed, no `summary.md`, a `BrokenProcessPool` traceback; after, 39 of 40, `summary.md` written, one
+`FAIL` line, no traceback, exit status 1, the 39 reports byte-identical to a clean run and in the same order. The
+recovery takes 45.6 s against about 5 s for a clean run (the filings left are retried one process at a time).
+`ipo eval` unchanged at 521/525 values and 449/521 citations; analysis version 33; ruleset 2.0.0. Tests collected
+1239 to 1240 (1 new, failing without the change); gate green.
+
 ## 2026-12-02 (one bad filing no longer stops `ipo analyze`)
 
 Computed today on the 40 filings with the fifth filing's parsed file truncated: before, 4 of 40 analysed, no

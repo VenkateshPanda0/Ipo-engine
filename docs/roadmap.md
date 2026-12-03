@@ -2,7 +2,7 @@
 
 The one place to see what is done and what to do next. Phases, gates and owner needs are in
 `plan.md`; the numbers behind each state are in `status.md`; the reasons are in `decisions.md`.
-Updated 2026-12-02.
+Updated 2026-12-03.
 
 ## Done
 
@@ -75,8 +75,10 @@ Pick the first unchecked item. Each ships only when its gate (in `plan.md`) is m
 - 2026-12-01: `ipo analyze` over the 40 filings: median 4.78 s with 4 workers (17.43 s serial). Serial work left
   per filing: page loading for the citation re-read (3.7 ms a page) and `_header_by_cell` in `extract/financials.py`,
   which builds a 399-entry dictionary per call (about 16,000 calls); both only matter now for a single large filing.
-  `ipo run` analyses one filing, so it does not gain from `--workers`. A worker killed by the system (out of
-  memory) still ends the whole `ipo analyze` run; one filing that raises no longer does (2026-12-02). Every set or unordered mapping whose order
+  `ipo run` analyses one filing, so it does not gain from `--workers`. A filing that raises (2026-12-02) or
+  whose worker is killed by the system (2026-12-03) no longer ends the whole `ipo analyze` run. After a killed worker
+  the remaining filings are retried one at a time (45.6 s for the 40 filings, against about 5 s): retrying them
+  first in a fresh pool, and isolating only if that breaks again, would keep most of the speed. Every set or unordered mapping whose order
   reaches a written file should be sorted (D-070); only the roles in `extract/issue.py` have been checked.
 - Resolved 2026-11-24: the container images were first written without a container engine; the `docker`
   workflow now builds both on every push, starts each and answers its health check, and scans it with
