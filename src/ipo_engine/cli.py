@@ -179,33 +179,57 @@ def _cmd_analyze(args: argparse.Namespace) -> int:
             e.filing_date,
         )
         ready.append((e, task))
-    workers = max(1, min(getattr(args, "workers", 1), len(ready)))
     rows: list[Summary] = []
-    tasks = [t for _, t in ready]
-    if workers == 1:
-        done, failed = _write_analyses(ready, map(_analyze_entry, tasks), out_dir, rows)
-        failures += failed
-    else:
-        with ProcessPoolExecutor(max_workers=workers) as pool:
-            done, failed = _write_analyses(ready, pool.map(_analyze_entry, tasks), out_dir, rows)
-        failures += failed
-    if done < len(ready):
-        # A worker was killed from outside (out of memory, say) and the pool cannot go on. What
-        # was written stays; each filing left is tried again in a process of its own, so only a
-        # filing that really kills its process is lost.
-        print(
-            f"note: a worker process died; analysing the {len(ready) - done} remaining "
-            "filings one at a time",
-            file=sys.stderr,
-        )
-        rest = ready[done:]
-        again = (_analyze_isolated(t) for _, t in rest)
-        failures += _write_analyses(rest, again, out_dir, rows)[1]
+    failures += _analyze_all(ready, getattr(args, "workers", 1), out_dir, rows)
     if rows:
         table = summary_markdown(rows)
         (out_dir / "summary.md").write_text(table + "\n", encoding="utf-8")
         print(table)
     return 1 if failures else 0
+
+
+def _analyze_all(
+    ready: list[tuple[ManifestEntry, _AnalyzeTask]],
+    workers: int,
+    out_dir: Path,
+    rows: list[Summary],
+) -> int:
+    """Analyse and write every filing in `ready`, in order; returns how many could not be analysed.
+
+    If the system kills a worker (out of memory, say) the pool cannot go on. What was written
+    stays; the first filing not delivered is the suspect and is run alone, in a process of its own,
+    so that if it is the one that kills its process only it is lost; the others then carry on in a
+    fresh pool, in parallel as before.
+    """
+    failures = 0
+    todo = ready
+    serial = max(1, min(workers, len(ready))) == 1  # one worker, or one filing: here, in order
+    noted = False
+    while todo:
+        tasks = [t for _, t in todo]
+        if serial:
+            handled, failed = _write_analyses(todo, map(_analyze_entry, tasks), out_dir, rows)
+        else:
+            with ProcessPoolExecutor(max_workers=max(1, min(workers, len(todo)))) as pool:
+                handled, failed = _write_analyses(
+                    todo, pool.map(_analyze_entry, tasks), out_dir, rows
+                )
+        failures += failed
+        todo = todo[handled:]
+        if not todo:
+            break
+        if not noted:
+            print(
+                f"note: a worker process died; the filing it was on is tried alone, and the "
+                f"other {len(todo) - 1} carry on",
+                file=sys.stderr,
+            )
+            noted = True
+        suspect, todo = todo[0], todo[1:]
+        alone = iter([_analyze_isolated(suspect[1])])
+        failures += _write_analyses([suspect], alone, out_dir, rows)[1]
+        serial = False  # never again in this process: it is the one that must survive
+    return failures
 
 
 def _analyze_isolated(task: _AnalyzeTask) -> tuple[str | None, Summary | None, str | None]:

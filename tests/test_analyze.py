@@ -174,12 +174,16 @@ def test_analysing_a_filing_opens_its_pdf_once(
     assert report.summary.values_verified > 0  # and the work itself still happened
 
 
-def _three_filings(root: Path) -> None:
-    for i in range(3):
+def _n_filings(root: Path, n: int) -> None:
+    for i in range(n):
         page = _statement_page()
         page.text(72, 300, f"Filing number {i}", 10)  # so each document differs
         _register(root, f"demo{i}", build_pdf([page]))
     assert main(["--data-dir", str(root), "parse"]) == 0
+
+
+def _three_filings(root: Path) -> None:
+    _n_filings(root, 3)
 
 
 def test_analysing_filings_in_parallel_gives_exactly_the_serial_result(
@@ -305,3 +309,43 @@ def test_a_worker_killed_from_outside_loses_only_its_own_filing(
     assert written == ["demo0.financials.json", "demo2.financials.json"]
     assert captured.out.index("| demo0 |") < captured.out.index("| demo2 |")  # manifest order
     assert "| demo1 |" not in captured.out
+
+
+def test_after_a_killed_worker_only_the_suspect_runs_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The filing the pool broke on is tried alone; the others carry on in a fresh pool.
+
+    Running every remaining filing in a process of its own made the recovery on the 40 filings
+    about five times slower than the analysis itself.
+    """
+    import multiprocessing
+    import os
+
+    from ipo_engine import cli
+
+    if multiprocessing.get_start_method() != "fork":
+        pytest.skip("the killing wrapper is inherited by workers only when they are forked")
+    _n_filings(tmp_path, 8)
+    capsys.readouterr()
+    _KILL.update(victim="demo1", parent=os.getpid(), real=cli._analyze_entry)
+    monkeypatch.setattr(cli, "_analyze_entry", _killing_entry)
+    alone: list[str] = []
+    real_isolated = cli._analyze_isolated
+
+    def counting(task):  # type: ignore[no-untyped-def]
+        alone.append(task[0])
+        return real_isolated(task)
+
+    monkeypatch.setattr(cli, "_analyze_isolated", counting)
+    rc = main(["--data-dir", str(tmp_path), "analyze", "--workers", "2"])
+    captured = capsys.readouterr()
+    assert rc == 1
+    assert "FAIL  demo1: the worker process died" in captured.err
+    written = sorted(
+        p.stem.split(".")[0] for p in (tmp_path / "extracted").glob("*.financials.json")
+    )
+    assert written == sorted(f"demo{i}" for i in range(8) if i != 1)
+    assert 1 <= len(alone) <= 2, alone  # the suspect, and at most one innocent before it
+    order = [captured.out.index(f"| demo{i} |") for i in range(8) if i != 1]
+    assert order == sorted(order)  # still the order of the manifest

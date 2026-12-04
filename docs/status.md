@@ -3,6 +3,16 @@
 Latest first. Every number below was printed by `ipo parse`, `ipo analyze` or `ipo eval` on the nine
 filings in `data/sources.toml`; nothing is estimated.
 
+## 2026-12-04 (faster recovery after a killed worker; reproducibility checked further)
+
+Computed today on the 40 filings with the worker analysing the fifth one killed, `--workers 4`, three alternating
+before/after runs: before 22.4, 23.0, 22.3 s (median 22.4), after 7.2, 7.3, 7.0 s (median 7.2), 3.1 times faster
+(a clean run takes about 4.8 s); the same 39 of 40 reports and the same table in both. Reproducibility (D-070's open
+item): `ipo brief` and `ipo report` on the 40 analyses, 81 HTML files, byte-identical under hash seeds 0 to 5 (0 of 5
+comparisons differ); `ipo parse` of two filings, one through the parallel path, identical under seeds 0, 1 and 2
+(parse time excluded). `ipo eval` unchanged at 521/525 values and 449/521 citations; analysis version 33; ruleset
+2.0.0. Tests collected 1240 to 1241 (1 new, failing without the change); gate green.
+
 ## 2026-12-03 (a killed worker no longer ends `ipo analyze`)
 
 Computed today on the 40 filings with the worker analysing the fifth filing killed (`os._exit(137)`), `--workers 4`:
