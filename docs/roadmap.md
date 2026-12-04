@@ -78,8 +78,9 @@ Pick the first unchecked item. Each ships only when its gate (in `plan.md`) is m
   `ipo run` analyses one filing, so it does not gain from `--workers`. A filing that raises (2026-12-02) or
   whose worker is killed by the system (2026-12-03) no longer ends the whole `ipo analyze` run. After a killed worker
   only the filing the pool broke on is retried alone and the rest continue in a fresh pool (7.2 s for the 40
-  filings against 22.4 s when every remaining filing was retried alone, 4.8 s clean). Every set or unordered mapping whose order
-  reaches a written file should be sorted (D-070); only the roles in `extract/issue.py` have been checked.
+  filings against 22.4 s when every remaining filing was retried alone, 4.8 s clean). Every set or unordered mapping
+  whose order reaches a written file should be sorted (D-070): the roles in `extract/issue.py` were fixed, and the
+  analyses, briefs, reports and parse output were checked under several hash seeds on 2026-12-04 and are stable.
 - Resolved 2026-11-24: the container images were first written without a container engine; the `docker`
   workflow now builds both on every push, starts each and answers its health check, and scans it with
   Trivy (its first run found 10 HIGH findings in the Node base image's own npm, fixed by removing npm
