@@ -169,3 +169,47 @@ def test_run_does_everything_for_one_pdf(
     other.write_bytes(build_pdf([PageSpec().text(72, 72, "A different document")]))
     assert main(["--data-dir", str(data), "run", str(other)]) == 1  # same id, different file
     assert "already used by a different file" in capsys.readouterr().err
+
+
+def test_a_damaged_cached_parse_is_parsed_again_and_stops_nothing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A write cut short leaves a half file. It is only a cache: re-parse, and go on."""
+    for name in ("first", "second", "third"):
+        _register(tmp_path, name, build_pdf([PageSpec().text(72, 72, f"Objects of {name}")]))
+    assert main(["--data-dir", str(tmp_path), "parse"]) == 0
+    cached = tmp_path / "parsed" / "second.json"
+    whole = cached.read_text()
+    cached.write_text(whole[: len(whole) // 2])  # cut off half way through the write
+    capsys.readouterr()
+    assert main(["--data-dir", str(tmp_path), "parse"]) == 0
+    captured = capsys.readouterr()
+    assert "note  second: the cached parse cannot be read" in captured.err
+    assert "parsed second" in captured.err  # parsed again ...
+    assert "cached first" in captured.err and "cached third" in captured.err  # ... others reused
+    assert "Traceback" not in captured.err
+    from ipo_engine.parse.models import ParsedDocument
+
+    assert ParsedDocument.model_validate_json(cached.read_text()).doc_id == "second"  # whole again
+    assert (tmp_path / "parsed" / "parse_report.md").exists()  # the run finished
+    assert captured.out.count("| first |") + captured.out.count("| third |") == 2
+
+
+def test_an_interrupted_write_leaves_the_previous_parse_intact(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Outputs are written to a side file and renamed: stopping in between loses nothing."""
+    import os
+
+    _register(tmp_path, "good", build_pdf([PageSpec().text(72, 72, "Objects of the Issue")]))
+    assert main(["--data-dir", str(tmp_path), "parse"]) == 0
+    target = tmp_path / "parsed" / "good.json"
+    before = target.read_bytes()
+
+    def interrupted(*args: object, **kwargs: object) -> None:
+        raise KeyboardInterrupt  # as Ctrl-C between writing the file and putting it in place
+
+    monkeypatch.setattr(os, "replace", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        main(["--data-dir", str(tmp_path), "parse", "--force"])
+    assert target.read_bytes() == before  # still the whole, previous file

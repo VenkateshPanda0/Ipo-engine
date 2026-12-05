@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 from collections.abc import Iterator
@@ -82,6 +83,34 @@ def _cmd_add(args: argparse.Namespace) -> int:
     return 0
 
 
+def _write_atomic(path: Path, text: str) -> None:
+    """Write `path` so that it is either the old file or the whole new one, never half of it.
+
+    Parsing a filing takes minutes and its output is a large file: a run stopped while writing
+    it (Ctrl-C, the system killing the process) used to leave a truncated file behind.
+    """
+    part = path.with_name(path.name + ".part")
+    part.write_text(text, encoding="utf-8")
+    os.replace(part, path)
+
+
+def _load_cached_parse(json_path: Path, doc_id: str) -> ParsedDocument | None:
+    """The cached parse, or None when it cannot be read (then the filing is parsed again).
+
+    A cache is only a shortcut: a damaged one (a write cut short, a file from another version)
+    must not stop `ipo parse` for every filing after it.
+    """
+    try:
+        return ParsedDocument.model_validate_json(json_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:  # pydantic's ValidationError is a ValueError
+        print(
+            f"note  {doc_id}: the cached parse cannot be read ({type(exc).__name__}); "
+            "parsing it again",
+            file=sys.stderr,
+        )
+        return None
+
+
 def _cmd_parse(args: argparse.Namespace) -> int:
     data_dir = Path(args.data_dir)
     manifest = Manifest(data_dir / "manifest.jsonl")
@@ -101,8 +130,12 @@ def _cmd_parse(args: argparse.Namespace) -> int:
         json_path = out_dir / f"{e.doc_id}.json"
         doc: ParsedDocument | None = None
         if json_path.exists() and not args.force and not args.max_pages:
-            cached = ParsedDocument.model_validate_json(json_path.read_text(encoding="utf-8"))
-            if cached.sha256 == e.sha256 and cached.parser_version == PARSER_VERSION:
+            cached = _load_cached_parse(json_path, e.doc_id)
+            if (
+                cached is not None
+                and cached.sha256 == e.sha256
+                and cached.parser_version == PARSER_VERSION
+            ):
                 doc = cached
                 print(f"cached {e.doc_id}: parsed output matches sha256", file=sys.stderr)
         if doc is None:
@@ -119,8 +152,8 @@ def _cmd_parse(args: argparse.Namespace) -> int:
                 print(f"FAIL  {e.doc_id}: {type(exc).__name__}: {exc}", file=sys.stderr)
                 failures += 1
                 continue
-            json_path.write_text(doc.model_dump_json(), encoding="utf-8")
-            (out_dir / f"{e.doc_id}.tagged.txt").write_text(render_tagged(doc), encoding="utf-8")
+            _write_atomic(json_path, doc.model_dump_json())
+            _write_atomic(out_dir / f"{e.doc_id}.tagged.txt", render_tagged(doc))
             print(
                 f"parsed {e.doc_id}: {doc.n_pages} pages in {doc.parse_seconds}s", file=sys.stderr
             )
@@ -262,7 +295,7 @@ def _write_analyses(
             print(f"FAIL  {e.doc_id}: {error}", file=sys.stderr)
             failed += 1
             continue
-        (out_dir / f"{e.doc_id}.financials.json").write_text(text, encoding="utf-8")
+        _write_atomic(out_dir / f"{e.doc_id}.financials.json", text)
         rows.append(summary)
     return handled, failed
 

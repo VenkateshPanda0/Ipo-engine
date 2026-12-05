@@ -3,6 +3,15 @@
 Latest first. Every number below was printed by `ipo parse`, `ipo analyze` or `ipo eval` on the nine
 filings in `data/sources.toml`; nothing is estimated.
 
+## 2026-12-05 (`ipo parse` survives a damaged cache; outputs written whole)
+
+Computed today on the 40 filings with the 39th one's cached parse cut in half: before, 38 read from cache then a
+traceback, the 40th never reached, no `parse_report.md`, exit status 1 (and the same on every later run until the file
+is deleted or `--force` is used); after, 39 read from cache and 1 parsed again (12 pages, 4.7 s; 7.5 s in all),
+`parse_report.md` with 40 rows, exit status 0, no side files left. Parsed, tagged-text and analysis files are now
+written to a `.part` file and renamed. `ipo eval` unchanged at 521/525 values and 449/521 citations; analysis version
+33; ruleset 2.0.0. Tests collected 1241 to 1243 (2 new, both failing without the change); gate green.
+
 ## 2026-12-04 (faster recovery after a killed worker; reproducibility checked further)
 
 Computed today on the 40 filings with the worker analysing the fifth one killed, `--workers 4`, three alternating
